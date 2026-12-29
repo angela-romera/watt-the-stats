@@ -1,12 +1,12 @@
 import re
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
 
 from loguru import logger
 from selenium import webdriver
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import TimeoutException, WebDriverException
 from selenium.webdriver.chrome.options import Options as ChromeOptions
 from selenium.webdriver.common.by import By
 from selenium.webdriver.edge.options import Options as EdgeOptions
@@ -19,6 +19,20 @@ from src.config import Settings
 
 class ScrapingError(RuntimeError):
     """Raised when the portal cannot complete a scraping step."""
+
+
+CONSUMPTION_READY_SCRIPT = """
+const visible = (element) => {
+  if (!element) return false;
+  const style = window.getComputedStyle(element);
+  return style.visibility !== 'hidden'
+    && style.display !== 'none'
+    && parseFloat(style.opacity || '1') > 0
+    && Boolean(element.offsetWidth || element.offsetHeight || element.getClientRects().length);
+};
+const loader = document.querySelector('.bannerLoadingGrafConsum');
+return !visible(loader) && visible(document.getElementById('downloadSheet'));
+"""
 
 
 class WebScraper:
@@ -170,21 +184,31 @@ class WebScraper:
 
     def _wait_for_consumption_data(self) -> None:
         driver = self._require_driver()
-        time.sleep(0.5)
+        for attempt in range(2):
+            time.sleep(0.5)
+            try:
+                self.wait.until(lambda _: driver.execute_script(CONSUMPTION_READY_SCRIPT))
+                return
+            except TimeoutException as exc:
+                self._write_consumption_diagnostics()
+                if attempt:
+                    raise ScrapingError("Consumption data did not finish loading") from exc
+                logger.warning("Consumption data did not load on the first attempt; retrying")
+
+    def _write_consumption_diagnostics(self) -> None:
+        driver = self._require_driver()
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+        folder = self.settings.download_dir.parent / "diagnostics" / stamp
+        folder.mkdir(parents=True, exist_ok=True)
         try:
-            self.wait.until(
-                lambda _: (
-                    not driver.execute_script(
-                        """
-                    const loader = document.querySelector('.bannerLoadingGrafConsum');
-                    return loader && Boolean(loader.offsetWidth || loader.offsetHeight);
-                    """
-                    )
-                )
-            )
-            self.wait.until(EC.presence_of_element_located((By.ID, "downloadSheet")))
-        except TimeoutException as exc:
-            raise ScrapingError("Consumption data did not finish loading") from exc
+            driver.save_screenshot(str(folder / "screenshot.png"))
+        except (OSError, WebDriverException) as exc:
+            logger.warning("Could not save screenshot to {}: {}", folder, exc)
+        try:
+            (folder / "page_source.html").write_text(driver.page_source, encoding="utf-8")
+        except (OSError, WebDriverException) as exc:
+            logger.warning("Could not save page source to {}: {}", folder, exc)
+        logger.warning("Wrote consumption-load diagnostics to {}", folder)
 
     def _select_index(self, element_id: str, index: int) -> str:
         driver = self._require_driver()

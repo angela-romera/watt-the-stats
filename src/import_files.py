@@ -95,9 +95,17 @@ def import_files(
             )
             write_staging(invoice, staging)
             result = upload_invoices([invoice], database, settings.usernames)
+        except UploadConflict as exc:
+            # These failures follow a confirmed rollback; keep row diffs for investigation.
+            status = "failed"
+            record["reason"] = str(exc)
+            if exc.diagnostics:
+                record["diagnostics"] = exc.diagnostics
+                logger.error("{} failed: {}; {}", path.name, exc, exc.diagnostics)
+            else:
+                logger.error("{} failed: {}", path.name, exc)
         except (
             TransformationError,
-            UploadConflict,
             psycopg.DataError,
             psycopg.IntegrityError,
         ) as exc:

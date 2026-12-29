@@ -14,6 +14,10 @@ from src.process_data import Invoice
 class UploadConflict(ValueError):
     """Existing records cannot be matched safely; the upload is rolled back."""
 
+    def __init__(self, message: str, diagnostics: dict | None = None) -> None:
+        super().__init__(message)
+        self.diagnostics = diagnostics or {}
+
 
 @dataclass
 class UploadResult:
@@ -22,13 +26,27 @@ class UploadResult:
     invoices_skipped: int = 0
 
 
+def _sample_rows(counter: Counter) -> list[list[str]]:
+    return [[str(value) for value in row] for row, _ in counter.most_common(5)]
+
+
 def missing_details(invoice: Invoice, existing: list[tuple]) -> list[tuple]:
     """Compare exact rows as multisets so repeated DST hours retain their multiplicity."""
     source = Counter(detail.insert_values(1)[:-1] for detail in invoice.details)
     stored = Counter(tuple(row) for row in existing)
-    if stored - source:
-        raise UploadConflict("Stored details differ from the CSV; no data was overwritten")
-    return list((source - stored).elements())
+    stored_only = stored - source
+    csv_only = source - stored
+    if stored_only:
+        raise UploadConflict(
+            "Stored details differ from the CSV; no data was overwritten",
+            {
+                "stored_only": sum(stored_only.values()),
+                "csv_only": sum(csv_only.values()),
+                "stored_only_sample": _sample_rows(stored_only),
+                "csv_only_sample": _sample_rows(csv_only),
+            },
+        )
+    return list(csv_only.elements())
 
 
 def upload_invoices(
