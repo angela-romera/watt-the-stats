@@ -11,11 +11,12 @@ from src.email_report import (
     send_empty_invoice_report,
     send_invoice_report,
 )
+from src.import_files import ImportSummary
 from src.process_data import transform_csv, write_staging
 from src.scraper import WebScraper
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None) -> ImportSummary | None:
     """Run the full workflow unless processing-only mode is requested."""
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -108,7 +109,7 @@ def main(argv: list[str] | None = None) -> None:
             )
         if result.pending:
             raise SystemExit(1)
-        return
+        return result
     invoices = [transform_csv(path) for path in paths]
     for path, invoice in zip(paths, invoices, strict=True):
         write_staging(invoice, settings.processed_dir / f"{path.stem}.json")

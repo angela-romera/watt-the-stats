@@ -105,6 +105,24 @@ def test_schema_precision_loss_is_rejected(tmp_path, field, value):
         transform_csv(path)
 
 
+@pytest.mark.parametrize(
+    ("cost", "message"),
+    [
+        ("100.000000000000000000000", r"does not fit decimal\(22, 20\)"),
+        ("0.123456789012345678901", "loses precision"),
+    ],
+)
+def test_eur_per_wh_csv_cost_schema_limits_are_rejected(tmp_path, cost, message):
+    path = csv_file(
+        tmp_path,
+        [("2024-01-01", "1", "1.0", "0.0002", cost)],
+        header="Precio (\u20ac/Wh)",
+    )
+
+    with pytest.raises(TransformationError, match=message):
+        transform_csv(path)
+
+
 def test_noisy_float_cost_is_recomputed_without_precision_loss(tmp_path):
     path = csv_file(
         tmp_path,

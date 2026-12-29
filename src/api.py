@@ -58,7 +58,11 @@ class RunRequestHandler(BaseHTTPRequestHandler):
             return
         try:
             logger.info("Starting on-demand run: mode={}", mode)
-            run_import(MODES[mode])
+            summary = run_import(MODES[mode])
+            if summary is not None and (summary.failed or summary.pending):
+                raise RuntimeError(
+                    f"{summary.failed} file(s) failed and {summary.pending} file(s) are pending"
+                )
         except (Exception, SystemExit):
             logger.exception("On-demand run failed: mode={}", mode)
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"status": "failed"})

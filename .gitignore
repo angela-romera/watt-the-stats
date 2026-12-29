@@ -46,6 +46,7 @@ data/raw/
 data/imported/
 data/duplicates/
 data/failed/
+data/diagnostics/
 
 # Packaging
 build/
