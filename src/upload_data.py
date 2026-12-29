@@ -2,13 +2,14 @@
 
 from collections import Counter
 from dataclasses import dataclass
+from decimal import Decimal, localcontext
 
 import psycopg
 from loguru import logger
 from psycopg import sql
 
 from src.config import DatabaseSettings
-from src.process_data import Invoice
+from src.process_data import COST_QUANTUM, COST_TOLERANCE, Invoice
 
 
 class UploadConflict(ValueError):
@@ -30,12 +31,47 @@ def _sample_rows(counter: Counter) -> list[list[str]]:
     return [[str(value) for value in row] for row, _ in counter.most_common(5)]
 
 
+def _cost_matches(stored_cost: Decimal, source_cost: Decimal) -> bool:
+    """Allow legacy portal float noise in stored costs, within the transform tolerance."""
+    if not stored_cost.is_finite() or not source_cost.is_finite():
+        return stored_cost == source_cost
+    with localcontext() as context:
+        context.prec = 60
+        return abs(stored_cost - source_cost) <= abs(source_cost) * COST_TOLERANCE + COST_QUANTUM
+
+
 def missing_details(invoice: Invoice, existing: list[tuple]) -> list[tuple]:
-    """Compare exact rows as multisets so repeated DST hours retain their multiplicity."""
-    source = Counter(detail.insert_values(1)[:-1] for detail in invoice.details)
-    stored = Counter(tuple(row) for row in existing)
-    stored_only = stored - source
-    csv_only = source - stored
+    """Match rows as multisets so repeated DST hours retain their multiplicity.
+
+    Date, hour, consumption, and price must match exactly. ``cost_per_hour`` may
+    differ only by float noise: rows stored before cost recomputation keep the
+    portal's verbatim float cost, while new rows store the exact derived cost.
+    """
+    source_rows = [detail.insert_values(1)[:-1] for detail in invoice.details]
+    stored_rows = [tuple(row) for row in existing]
+    stored_by_key: dict[tuple, list[int]] = {}
+    for index, row in enumerate(stored_rows):
+        stored_by_key.setdefault(row[:4], []).append(index)
+    matched_stored: set[int] = set()
+    missing: list[tuple] = []
+    for row in source_rows:
+        candidates = [
+            index for index in stored_by_key.get(row[:4], []) if index not in matched_stored
+        ]
+        match = next((index for index in candidates if stored_rows[index][4] == row[4]), None)
+        if match is None:
+            match = next(
+                (index for index in candidates if _cost_matches(stored_rows[index][4], row[4])),
+                None,
+            )
+        if match is None:
+            missing.append(row)
+        else:
+            matched_stored.add(match)
+    stored_only = Counter(
+        row for index, row in enumerate(stored_rows) if index not in matched_stored
+    )
+    csv_only = Counter(missing)
     if stored_only:
         raise UploadConflict(
             "Stored details differ from the CSV; no data was overwritten",
@@ -46,7 +82,7 @@ def missing_details(invoice: Invoice, existing: list[tuple]) -> list[tuple]:
                 "csv_only_sample": _sample_rows(csv_only),
             },
         )
-    return list(csv_only.elements())
+    return missing
 
 
 def upload_invoices(

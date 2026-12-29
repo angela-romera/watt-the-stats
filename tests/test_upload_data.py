@@ -83,6 +83,16 @@ def test_missing_details_conflict_reports_row_diagnostics():
     assert json.dumps(diagnostics)
 
 
+def test_missing_details_tolerates_float_noise_in_stored_cost():
+    # Legacy rows store the portal's verbatim float cost; new rows store the
+    # exact recomputed cost. Only the last digits differ.
+    source = detail(cost="0.20000000000000000000")
+    noisy = detail(cost="0.200000000000000003")
+
+    assert missing_details(invoice(source), [stored(noisy)]) == []
+    assert missing_details(invoice(source, source), [stored(noisy)]) == [stored(source)]
+
+
 def test_missing_details_preserves_repeated_row_multiplicity():
     item = detail()
 
