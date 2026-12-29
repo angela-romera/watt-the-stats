@@ -7,11 +7,12 @@ from unittest.mock import Mock
 import pytest
 
 import src.api as api
+from src.import_files import ImportSummary
 
 
 @pytest.fixture
 def run_import(monkeypatch):
-    run = Mock()
+    run = Mock(return_value=None)
     monkeypatch.setattr(api, "run_import", run)
     return run
 
@@ -116,6 +117,19 @@ def test_invalid_json_is_rejected(server, run_import):
 @pytest.mark.parametrize("error", [SystemExit(1), RuntimeError("boom")])
 def test_failed_run_returns_server_error(server, run_import, error):
     run_import.side_effect = error
+
+    status, body = call(server, "POST", "/run", payload={"mode": "upload"})
+
+    assert status == 500
+    assert body == {"status": "failed"}
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [ImportSummary(failed=1), ImportSummary(pending=1), ImportSummary(failed=1, pending=1)],
+)
+def test_run_with_unsuccessful_import_returns_server_error(server, run_import, summary):
+    run_import.return_value = summary
 
     status, body = call(server, "POST", "/run", payload={"mode": "upload"})
 

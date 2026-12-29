@@ -1,7 +1,7 @@
 """Download consumption CSVs, process them, and insert invoice data into PostgreSQL."""
 
 import argparse
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 from loguru import logger
 
@@ -11,11 +11,12 @@ from src.email_report import (
     send_empty_invoice_report,
     send_invoice_report,
 )
+from src.import_files import ImportSummary
 from src.process_data import transform_csv, write_staging
 from src.scraper import WebScraper
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None) -> ImportSummary | None:
     """Run the full workflow unless processing-only mode is requested."""
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -100,9 +101,15 @@ def main(argv: list[str] | None = None) -> None:
             result.invoices_inserted,
             result.details_inserted,
         )
-        if result.failed or result.pending:
+        if result.failed:
+            logger.warning(
+                "{} file(s) archived as failed in {}; review before the next run",
+                result.failed,
+                settings.failed_dir,
+            )
+        if result.pending:
             raise SystemExit(1)
-        return
+        return result
     invoices = [transform_csv(path) for path in paths]
     for path, invoice in zip(paths, invoices, strict=True):
         write_staging(invoice, settings.processed_dir / f"{path.stem}.json")

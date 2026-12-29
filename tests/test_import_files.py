@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -113,6 +114,21 @@ def test_invalid_csv_and_missing_client_are_failed(tmp_path, monkeypatch):
 
     assert summary.failed == 2
     assert all(not path.exists() for path in (invalid, missing))
+
+
+def test_conflict_diagnostics_are_written_to_import_report(tmp_path, monkeypatch):
+    settings = make_settings(tmp_path)
+    (conflict,) = files(tmp_path, "conflict.csv")
+    diagnostics = {"stored_only": 2, "csv_only": 1}
+    patch_success(
+        monkeypatch,
+        {"conflict.csv": UploadConflict("Stored details differ", diagnostics)},
+    )
+    summary = importer.import_files([conflict], settings, DATABASE)
+
+    assert summary.failed == 1
+    report = json.loads((settings.processed_dir / "import_report.json").read_text(encoding="utf-8"))
+    assert report["files"][0]["diagnostics"] == diagnostics
 
 
 def test_operational_error_leaves_current_and_remaining_files_pending(tmp_path, monkeypatch):

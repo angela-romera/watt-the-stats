@@ -1,3 +1,4 @@
+import json
 from datetime import date, time
 from decimal import Decimal
 from unittest.mock import MagicMock
@@ -64,6 +65,22 @@ def test_missing_details_rejects_extra_stored_rows():
 
     with pytest.raises(UploadConflict, match="Stored details differ"):
         missing_details(invoice(source), [stored(source), stored(extra)])
+
+
+def test_missing_details_conflict_reports_row_diagnostics():
+    source = detail()
+    changed = detail(price="0.3")
+    extra = detail(consumption="2.0")
+
+    with pytest.raises(UploadConflict, match="Stored details differ") as exc_info:
+        missing_details(invoice(source), [stored(changed), stored(extra)])
+
+    diagnostics = exc_info.value.diagnostics
+    assert diagnostics["stored_only"] == 2
+    assert diagnostics["csv_only"] == 1
+    assert len(diagnostics["stored_only_sample"]) == 2
+    assert diagnostics["csv_only_sample"] == [[str(value) for value in stored(source)]]
+    assert json.dumps(diagnostics)
 
 
 def test_missing_details_preserves_repeated_row_multiplicity():

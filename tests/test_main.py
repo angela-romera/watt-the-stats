@@ -68,8 +68,8 @@ def test_no_csvs_does_not_connect(workflow):
     upload.assert_not_called()
 
 
-@pytest.mark.parametrize("summary", [ImportSummary(failed=1), ImportSummary(pending=1)])
-def test_unsuccessful_import_exits_nonzero(tmp_path, workflow, summary):
+@pytest.mark.parametrize("summary", [ImportSummary(pending=1), ImportSummary(failed=1, pending=1)])
+def test_pending_import_exits_nonzero(tmp_path, workflow, summary):
     _, _, upload = workflow
     files(tmp_path, "invoice.csv")
     upload.return_value = summary
@@ -78,6 +78,14 @@ def test_unsuccessful_import_exits_nonzero(tmp_path, workflow, summary):
         entrypoint.main([])
 
     assert exc.value.code == 1
+
+
+def test_archived_failures_do_not_fail_the_scheduler(tmp_path, workflow):
+    _, _, upload = workflow
+    files(tmp_path, "invoice.csv")
+    upload.return_value = ImportSummary(failed=1)
+
+    entrypoint.main([])
 
 
 def test_conflicting_modes_exit_before_loading_settings(monkeypatch):

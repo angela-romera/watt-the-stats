@@ -15,6 +15,28 @@ class TransformationError(ValueError):
     """An export cannot be represented safely in the target schema."""
 
 
+COST_TOLERANCE = Decimal("1e-12")
+COST_QUANTUM = Decimal("1e-20")
+
+
+def recompute_cost_per_hour(consumption: Decimal, price: Decimal) -> Decimal:
+    """Derive cost_per_hour from Wh consumption and EUR/kWh price in exact Decimal arithmetic."""
+    with localcontext() as context:
+        context.prec = max(
+            50, len(consumption.as_tuple().digits) + len(price.as_tuple().digits) + 10
+        )
+        return consumption * price / 1000
+
+
+def _cost_matches_csv(expected: Decimal, csv_cost: Decimal) -> bool:
+    """Allow portal float noise while rejecting any real disagreement with the derived cost."""
+    if not csv_cost.is_finite():
+        return False
+    with localcontext() as context:
+        context.prec = 60
+        return abs(csv_cost - expected) <= abs(expected) * COST_TOLERANCE + COST_QUANTUM
+
+
 def sql_decimal(value: str | Decimal, precision: int, scale: int) -> Decimal:
     """Reject overflow and precision loss instead of silently rounding source data."""
     try:
@@ -136,13 +158,25 @@ def transform_csv(path: Path) -> Invoice:
                 with localcontext() as context:
                     context.prec = max(30, len(price.as_tuple().digits) + 3)
                     price *= 1000
+                price = sql_decimal(price, 17, 15)
+                cost_per_hour = sql_decimal(row[4], 22, 20)
+            else:
+                price = sql_decimal(price, 17, 15)
+                expected_cost = recompute_cost_per_hour(consumption, price)
+                csv_cost = Decimal(row[4])
+                if not _cost_matches_csv(expected_cost, csv_cost):
+                    raise TransformationError(
+                        f"CSV cost does not match consumption × price / 1000 "
+                        f"(expected {expected_cost}, got {csv_cost})"
+                    )
+                cost_per_hour = sql_decimal(expected_cost, 22, 20)
             details.append(
                 Detail(
                     stamp.date(),
                     stamp.time(),
                     consumption,
-                    sql_decimal(price, 17, 15),
-                    sql_decimal(row[4], 22, 20),
+                    price,
+                    cost_per_hour,
                 )
             )
         if header is None or not details:
