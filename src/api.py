@@ -74,7 +74,8 @@ class RunRequestHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         # Health checks poll every few seconds; don't flood the log with them.
-        if self.path.split("?", 1)[0] == "/health":
+        # Malformed requests are logged before self.path exists, so read it safely.
+        if getattr(self, "path", None) == "/health":
             return
         logger.debug("HTTP {}", format % args)
 

@@ -1,10 +1,12 @@
 import json
+import socket
 import threading
 import urllib.error
 import urllib.request
 from unittest.mock import Mock
 
 import pytest
+from loguru import logger
 
 import src.api as api
 from src.import_files import ImportSummary
@@ -163,6 +165,28 @@ def test_concurrent_run_is_rejected(server, run_import):
         thread.join(timeout=5)
 
     assert results == [(200, {"status": "ok", "mode": "upload"})]
+
+
+def test_health_requests_are_not_logged(server):
+    messages = []
+    sink = logger.add(lambda message: messages.append(str(message)), level="DEBUG")
+    try:
+        call(server, "GET", "/health", token=None)
+        call(server, "GET", "/missing", token=None)
+    finally:
+        logger.remove(sink)
+
+    assert not any("/health" in message for message in messages)
+    assert any("/missing" in message for message in messages)
+
+
+def test_malformed_request_still_gets_error_response(server):
+    host, port = server.server_address
+    with socket.create_connection((host, port), timeout=5) as sock:
+        sock.sendall(b"GET /health HTTP/9.9\r\n\r\n")
+        response = sock.recv(1024)
+
+    assert response.startswith(b"HTTP/1.0 505")
 
 
 def test_unknown_path_returns_not_found(server):
