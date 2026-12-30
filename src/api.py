@@ -73,6 +73,10 @@ class RunRequestHandler(BaseHTTPRequestHandler):
             _RUN_LOCK.release()
 
     def log_message(self, format: str, *args: Any) -> None:
+        # Health checks poll every few seconds; don't flood the log with them.
+        # Malformed requests are logged before self.path exists, so read it safely.
+        if getattr(self, "path", None) == "/health":
+            return
         logger.debug("HTTP {}", format % args)
 
     def _authorized(self) -> bool:

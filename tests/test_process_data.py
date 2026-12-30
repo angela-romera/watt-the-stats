@@ -1,5 +1,5 @@
 import json
-from datetime import date, time
+from datetime import date, time, timedelta
 from decimal import Decimal
 
 import pytest
@@ -14,8 +14,8 @@ from src.process_data import (
 METADATA = "Fecha inicio:,01/01/2024\nFecha fin:,02/01/2024\nCUPS:,ES123\nTarifa:,2.0TD\n"
 
 
-def csv_file(tmp_path, details, header="Precio (\u20ac/kWh)", total=None):
-    rows = [METADATA, f"Fecha,Hora,Consumo (Wh),{header},Coste por hora (\u20ac)\n"]
+def csv_file(tmp_path, details, header="Precio (\u20ac/kWh)", total=None, metadata=METADATA):
+    rows = [metadata, f"Fecha,Hora,Consumo (Wh),{header},Coste por hora (\u20ac)\n"]
     rows.extend(
         f"{day},{hour},{consumption},{price},{cost}\n"
         for day, hour, consumption, price, cost in details
@@ -204,6 +204,48 @@ def test_invalid_hours_are_rejected(tmp_path, hour):
 def test_detail_outside_invoice_period_is_rejected(tmp_path):
     path = csv_file(tmp_path, [("2024-01-03", "1", "1.0", "0.2", "0.0002")])
     with pytest.raises(TransformationError, match="outside the invoice period"):
+        transform_csv(path)
+
+
+def daily_rows(days):
+    rows = []
+    for day in days:
+        for hour in range(1, 24):
+            rows.append((day.isoformat(), str(hour), "10.0", "0.2", "0.002"))
+        rows.append(((day + timedelta(days=1)).isoformat(), "24", "10.0", "0.2", "0.002"))
+    return rows
+
+
+def test_duplicated_block_with_start_gap_is_collapsed_and_aligned(tmp_path):
+    metadata = "Fecha inicio:,31/12/2023\nFecha fin:,03/01/2024\nCUPS:,ES123\nTarifa:,2.0TD\n"
+    rows = daily_rows([date(2024, 1, 2), date(2024, 1, 3)])
+    path = csv_file(tmp_path, rows + rows, total="960.0", metadata=metadata)
+
+    invoice = transform_csv(path)
+
+    assert invoice.initial_date == date(2024, 1, 1)
+    assert invoice.final_date == date(2024, 1, 3)
+    assert len(invoice.details) == 48
+    assert {item.date for item in invoice.details} == {date(2024, 1, 2), date(2024, 1, 3)}
+
+
+def test_duplicated_block_without_gap_is_collapsed(tmp_path):
+    rows = daily_rows([date(2024, 1, 2)])
+    path = csv_file(tmp_path, rows + rows, total="480.0")
+
+    invoice = transform_csv(path)
+
+    assert invoice.initial_date == date(2024, 1, 1)
+    assert invoice.final_date == date(2024, 1, 2)
+    assert len(invoice.details) == 24
+
+
+def test_duplicated_block_not_forming_contiguous_tail_is_rejected(tmp_path):
+    metadata = "Fecha inicio:,31/12/2023\nFecha fin:,05/01/2024\nCUPS:,ES123\nTarifa:,2.0TD\n"
+    rows = daily_rows([date(2024, 1, 2), date(2024, 1, 4)])
+    path = csv_file(tmp_path, rows + rows, total="960.0", metadata=metadata)
+
+    with pytest.raises(TransformationError, match="not a contiguous tail"):
         transform_csv(path)
 
 

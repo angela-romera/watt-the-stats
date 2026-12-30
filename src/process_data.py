@@ -3,6 +3,7 @@
 import csv
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
@@ -190,6 +191,41 @@ def transform_csv(path: Path) -> Invoice:
             raise TransformationError("Detail date falls outside the invoice period")
         if total is not None and sum(item.consumption for item in details) != total:
             raise TransformationError("Consumption does not match the CSV total")
+        # The portal sometimes repeats the whole detail block verbatim and
+        # back-dates the start to the previous period's start, leaving a gap
+        # before the first row. Collapse the repeat; when the
+        # remaining rows are a contiguous tail ending at final_date, align
+        # initial_date to the day before the first row instead of importing
+        # a gapped, double-counted period. Otherwise reject the export.
+        half, remainder = divmod(len(details), 2)
+        if half and not remainder and details[:half] == details[half:]:
+            details = details[:half]
+            first_date = min(item.date for item in details)
+            logger.warning(
+                "Portal repeated the detail block for {} {}..{}; collapsed "
+                "duplicated rows, first remaining row {}",
+                cups,
+                initial,
+                final,
+                first_date,
+            )
+            if first_date > initial + timedelta(days=1):
+                per_day = Counter(item.date for item in details)
+                expected_dates = {
+                    first_date + timedelta(days=offset)
+                    for offset in range((final - first_date).days + 1)
+                }
+                contiguous_tail = (
+                    details[-1].date == final
+                    and set(per_day) == expected_dates
+                    and all(23 <= count <= 25 for count in per_day.values())
+                )
+                if not contiguous_tail:
+                    raise TransformationError(
+                        "Duplicated detail block with a start gap that is not a "
+                        "contiguous tail ending at the final date"
+                    )
+                initial = first_date - timedelta(days=1)
         # Preserve repeated local hours: the schema has no timezone/DST column.
         return Invoice(cups, initial, final, tariff, tuple(details))
     except (ValueError, KeyError, InvalidOperation) as exc:
